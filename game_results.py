@@ -136,7 +136,7 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
                         match = res
                         break
                 if not match:
-                    print(f"  No match found for home='{home}' away='{away}'")
+                    # print(f"  No match found for home='{home}' away='{away}'")
                 if match:
                     columns_with_results.append(col)
                     nbsp = '\u00A0'
@@ -403,7 +403,7 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
             if not player_names:
                 player_names = section_players
         # Find existing summary table (by header row)
-        summary_header = ['Player'] + [f'Section {i+1}' for i in range(len(section_subtotals))] + ['Total']
+        summary_header = ['Player', 'Total']
         # Search for summary header row in sheet_data
         summary_start_row = None
         for i, row in enumerate(sheet_data):
@@ -413,34 +413,75 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
         if summary_start_row is None:
             # Not found, so place after last row + 2
             summary_start_row = len(sheet_data) + 2
-            # Write header
-            sheet.values().update(
-                spreadsheetId=SHEET_ID,
-                range=f"'{week_title}'!A{summary_start_row}",
-                valueInputOption="RAW",
-                body={"values": [summary_header]}
-            ).execute()
+        # Write header
+        sheet.values().update(
+            spreadsheetId=SHEET_ID,
+            range=f"'{week_title}'!A{summary_start_row}",
+            valueInputOption="RAW",
+            body={"values": [summary_header]}
+        ).execute()
+        # Format header row: bold, background color
+        header_format_request = {
+            "repeatCell": {
+                "range": {
+                    "sheetId": sheet_id,
+                    "startRowIndex": summary_start_row-1,
+                    "endRowIndex": summary_start_row,
+                    "startColumnIndex": 0,
+                    "endColumnIndex": 2
+                },
+                "cell": {
+                    "userEnteredFormat": {
+                        "backgroundColor": {"red": 0.8, "green": 0.9, "blue": 1.0},
+                        "textFormat": {"bold": True}
+                    }
+                },
+                "fields": "userEnteredFormat(backgroundColor,textFormat)"
+            }
+        }
+        build("sheets", "v4", credentials=creds).spreadsheets().batchUpdate(
+            spreadsheetId=SHEET_ID,
+            body={"requests": [header_format_request]}
+        ).execute()
         # Write/update summary table rows
         for idx, player_name in enumerate(player_names):
-            row = [player_name]
             total_formula_parts = []
-            for section_idx, section_cells in enumerate(section_subtotals):
+            for section_cells in section_subtotals:
                 if idx < len(section_cells):
                     cell_ref = section_cells[idx]
-                    row.append(f"={cell_ref}")
                     total_formula_parts.append(f"{cell_ref}")
-                else:
-                    row.append('')
             if total_formula_parts:
                 total_formula = f"=SUM({','.join(total_formula_parts)})"
             else:
                 total_formula = ''
-            row.append(total_formula)
+            row = [player_name, total_formula]
             sheet.values().update(
                 spreadsheetId=SHEET_ID,
                 range=f"'{week_title}'!A{summary_start_row+idx+1}",
                 valueInputOption="USER_ENTERED",
                 body={"values": [row]}
+            ).execute()
+            # Format player row: alternate background color for readability
+            player_format_request = {
+                "repeatCell": {
+                    "range": {
+                        "sheetId": sheet_id,
+                        "startRowIndex": summary_start_row+idx,
+                        "endRowIndex": summary_start_row+idx+1,
+                        "startColumnIndex": 0,
+                        "endColumnIndex": 2
+                    },
+                    "cell": {
+                        "userEnteredFormat": {
+                            "backgroundColor": {"red": 1.0, "green": 1.0, "blue": 0.95} if idx%2==0 else {"red": 0.97, "green": 0.97, "blue": 0.9}
+                        }
+                    },
+                    "fields": "userEnteredFormat.backgroundColor"
+                }
+            }
+            build("sheets", "v4", credentials=creds).spreadsheets().batchUpdate(
+                spreadsheetId=SHEET_ID,
+                body={"requests": [player_format_request]}
             ).execute()
 
     except HttpError as err:
