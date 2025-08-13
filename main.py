@@ -8,9 +8,11 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
+import argparse
 # CONFIGURATION
 SHEET_ID = ''  # Replace with your Google Sheet ID
-WEEK = 1  # Set the week number you want to fetch
+WEEK = 1  # Default week number
+YEAR = None  # Default year (None means use current year)
 MAX_PEOPLE = 15
 MAX_GAMES = 32
 
@@ -30,9 +32,10 @@ def get_cfb_games(week, season=None, classification="fbs"):
     else:
         print("calling CFB API...")
         api_key = os.getenv('CFB_API_KEY')
+        year = season if season is not None else YEAR if YEAR is not None else datetime.now().year
         url = (
             f'https://api.collegefootballdata.com/games'
-            f'?year={season or datetime.now().year}'
+            f'?year={year}'
             f'&week={week}'
             f'&seasonType=regular'
             f'&classification={classification}'
@@ -49,7 +52,7 @@ def get_cfb_games(week, season=None, classification="fbs"):
         # Fetch lines with same params
         lines_url = (
             f'https://api.collegefootballdata.com/lines'
-            f'?year={season or datetime.now().year}'
+            f'?year={year}'
             f'&week={week}'
             f'&seasonType=regular'
             f'&classification={classification}'
@@ -61,27 +64,24 @@ def get_cfb_games(week, season=None, classification="fbs"):
         with open("lines_test.json", "w") as f:
             json.dump(lines_data, f, indent=2)
 
-    # Map gameId to formattedSpread (print debug info for providers and spreads)
+    # Map gameId to spread (not formattedSpread)
     gameid_to_spread = {}
     for line in lines_data:
         game_id = line.get('id')
-        formatted_spread = None
+        spread_value = None
         if line.get('lines'):
-            # print(f"GameId: {game_id} has {len(line['lines'])} line(s):")
-            # for l in line['lines']:
-                # print(f"  Provider: {l.get('provider')}, Spread: {l.get('spread')}, FormattedSpread: {l.get('formattedSpread')}")
-            # Try to find consensus (debug: print all providers)
-            # consensus = next((l for l in line['lines'] if l.get('provider') == 'consensus'), None)
-            # if consensus and consensus.get('formattedSpread') is not None:
-            #     formatted_spread = consensus['formattedSpread']
-            # else:
-            # Fallback to first available with formattedSpread
-            for l in line['lines']:
-                if l.get('formattedSpread') is not None:
-                    formatted_spread = l['formattedSpread']
-                    break
-        if formatted_spread is not None:
-            gameid_to_spread[game_id] = formatted_spread
+            # Try to find consensus provider first
+            consensus = next((l for l in line['lines'] if l.get('provider') == 'consensus' and l.get('spread') is not None), None)
+            if consensus:
+                spread_value = consensus.get('spread')
+            else:
+                # Fallback to first available with spread
+                for l in line['lines']:
+                    if l.get('spread') is not None:
+                        spread_value = l['spread']
+                        break
+        if spread_value is not None:
+            gameid_to_spread[game_id] = spread_value
 
     # Helper to check if a team is SEC
     def is_sec_team(team_name):
@@ -133,9 +133,20 @@ def get_cfb_games(week, season=None, classification="fbs"):
         key=lambda g: g.get('startDate') or ''
     )
 
-    # Attach spread to each game
+    # Attach both raw and formatted spread to each game
     for g in selected_games:
-        g['spread'] = gameid_to_spread.get(g.get('id'))
+        g['spread'] = gameid_to_spread.get(g.get('id'))  # raw spread
+        # Find formattedSpread for display
+        formatted_spread = None
+        for line in lines_data:
+            if line.get('id') == g.get('id') and line.get('lines'):
+                for l in line['lines']:
+                    if l.get('formattedSpread') is not None:
+                        formatted_spread = l['formattedSpread']
+                        break
+                if formatted_spread is not None:
+                    break
+        g['formattedSpread'] = formatted_spread
 
     return selected_games
 
@@ -168,8 +179,16 @@ def main():
         service = build("sheets", "v4", credentials=creds)
         sheet = service.spreadsheets()
 
+        # Parse command line args for year/week
+        parser = argparse.ArgumentParser(description="CFB Google Sheet Generator")
+        parser.add_argument('--week', type=int, default=WEEK, help='Week number')
+        parser.add_argument('--year', type=int, default=None, help='Season year')
+        args, _ = parser.parse_known_args()
+        week = args.week
+        year = args.year if args.year is not None else YEAR
+
         # Fetch games
-        games = get_cfb_games(WEEK)
+        games = get_cfb_games(week, season=year)
         if not games:
             print("No games found for the given week.")
             return
@@ -197,10 +216,15 @@ def main():
             time_str = dt_central.strftime('%I:%M %p').lstrip('0') if dt_central else ''
             away = info[0].split(' at ')[0] if ' at ' in info[0] else ''
             home = info[0].split(' at ')[1] if ' at ' in info[0] else ''
-            line = info[3]  # This is the formatted spread from the API
+            line = game.get('formattedSpread')  # This is the formatted spread for display
+            spread = game.get('spread')  # This is the raw spread value from the betting API
             # Print debug info for lines
-            print(f"Game: {away} at {home}, Line: {line}")
+            print(f"Game: {away} at {home}, Line: {line}, Spread: {spread}")
+            # Add three new rows beneath time: Spread, Result, Covered
             col = [date_str, away, home, line, time_str]
+            col.append(spread) # Spread row (from lines API, using raw 'spread' key)
+            col.append('')    # Result row (to be filled later)
+            col.append('')    # Covered row (to be filled later)
             col.extend([''] * MAX_PEOPLE)
             columns.append(col)
             # Store weekday index (0=Monday, 6=Sunday)
@@ -219,7 +243,7 @@ def main():
             "Alice", "Bob", "Charlie", "Dana", "Eli", "Fay", "Gus", "Hana", "Ivan", "Jill",
             "Kurt", "Lila", "Mona", "Nate", "Omar"
         ]
-        labels = ["Date", "Away", "Home", "Line", "Time"] + player_names[:MAX_PEOPLE]
+        labels = ["Date", "Away", "Home", "Line", "Time", "Spread", "Result", "Covered"] + player_names[:MAX_PEOPLE]
 
         # Transpose for top and bottom
         transposed_top = list(map(list, zip(*columns_top))) if columns_top else []
@@ -252,6 +276,35 @@ def main():
         num_rows = len(sheet_data)
         num_cols = len(sheet_data[0]) if sheet_data else 0
         requests = []
+        # Hide the Spread row in each section
+        # Spread row is always row index 5 in each section (0-based)
+        requests.append({
+            "updateDimensionProperties": {
+                "range": {
+                    "sheetId": 0,
+                    "dimension": "ROWS",
+                    "startIndex": 5,
+                    "endIndex": 6
+                },
+                "properties": {"hiddenByUser": True},
+                "fields": "hiddenByUser"
+            }
+        })
+        # If there's a second section, hide its Spread row too
+        if transposed_bottom:
+            second_section_offset = len(transposed_top) + 1
+            requests.append({
+                "updateDimensionProperties": {
+                    "range": {
+                        "sheetId": 0,
+                        "dimension": "ROWS",
+                        "startIndex": second_section_offset + 5,
+                        "endIndex": second_section_offset + 6
+                    },
+                    "properties": {"hiddenByUser": True},
+                    "fields": "hiddenByUser"
+                }
+            })
         # Add outer border to the whole range
         requests.append({
             "updateBorders": {
@@ -270,24 +323,23 @@ def main():
                 "innerVertical":   {"style": "SOLID", "color": {"red": 0.7, "green": 0.7, "blue": 0.7}}
             }
         })
-        # Add a thick border under the 'Time' row (row index 4) for the first section
+        # Add a thick border under the 'Covered' row (row index 7) for the first section
         requests.append({
             "updateBorders": {
                 "range": {
                     "sheetId": 0,
-                    "startRowIndex": 4,
-                    "endRowIndex": 5,
+                    "startRowIndex": 7,
+                    "endRowIndex": 8,
                     "startColumnIndex": 0,
                     "endColumnIndex": num_cols
                 },
                 "bottom": {"style": "SOLID_MEDIUM", "color": {"red": 0.2, "green": 0.2, "blue": 0.2}}
             }
         })
-        # Add a thick border above and below the 'Time' row for the second section (if present)
+        # Add a thick border under the 'Covered' row for the second section (if present)
         if transposed_bottom:
             # The second section starts after a blank row, so offset is len(transposed_top) + 1
             second_section_offset = len(transposed_top) + 1
-            second_time_row = second_section_offset + 4  # 4 for labels
             # Border above the second section (above 'Date' row)
             requests.append({
                 "updateBorders": {
@@ -301,13 +353,13 @@ def main():
                     "top": {"style": "SOLID_MEDIUM", "color": {"red": 0.2, "green": 0.2, "blue": 0.2}}
                 }
             })
-            # Border under the 'Time' row in the second section
+            # Border under the 'Covered' row in the second section
             requests.append({
                 "updateBorders": {
                     "range": {
                         "sheetId": 0,
-                        "startRowIndex": second_time_row,
-                        "endRowIndex": second_time_row + 1,
+                        "startRowIndex": second_section_offset + 7,
+                        "endRowIndex": second_section_offset + 8,
                         "startColumnIndex": 0,
                         "endColumnIndex": num_cols
                     },
