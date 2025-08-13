@@ -80,7 +80,7 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
         for s in spreadsheet.get('sheets', []):
             if s.get('properties', {}).get('title') == week_title:
                 sheet_id = s['properties']['sheetId']
-                print(sheet_id)
+                # print(sheet_id)
                 break
         if sheet_id is None:
             print(f"Sheet for {week_title} does not exist. Please create it first using main.py.")
@@ -113,22 +113,22 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
                 result = chr(65 + rem) + result
             return result
         for result_row_idx in result_row_idxs:
-            print(f"\n--- Section starting at result_row_idx={result_row_idx} ---")
+            # print(f"\n--- Section starting at result_row_idx={result_row_idx} ---")
             label_row = sheet_data[result_row_idx-6] if result_row_idx >= 6 else sheet_data[0]
             num_games = len(label_row) - 1
-            print(f"label_row: {label_row}")
-            print(f"num_games: {num_games}")
+            # print(f"label_row: {label_row}")
+            # print(f"num_games: {num_games}")
             away_row = sheet_data[result_row_idx-5] if result_row_idx >= 5 else ['']
             home_row = sheet_data[result_row_idx-4] if result_row_idx >= 4 else ['']
-            print(f"away_row: {away_row}")
-            print(f"home_row: {home_row}")
+            # print(f"away_row: {away_row}")
+            # print(f"home_row: {home_row}")
             results_row = []
             covered_row = []
             columns_with_results = []
             for col in range(1, num_games+1):
                 away = away_row[col] if col < len(away_row) else ''
                 home = home_row[col] if col < len(home_row) else ''
-                print(f"col={col}, away={away}, home={home}")
+                # print(f"col={col}, away={away}, home={home}")
                 match = None
                 for res in results.values():
                     # print(res)
@@ -141,13 +141,13 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
                     columns_with_results.append(col)
                     nbsp = '\u00A0'
                     result_str = f"{match['homeTeam']}{nbsp}{match['homePoints']}\n{match['awayTeam']}{nbsp}{match['awayPoints']}"
-                    print(f"  result_str: {result_str}")
+                    # print(f"  result_str: {result_str}")
                     spread_row_idx = result_row_idx - 1
                     spread_val = None
                     spread_cell = None
                     if 0 <= spread_row_idx < len(sheet_data):
                         spread_row = sheet_data[spread_row_idx]
-                        print(f"  spread_row: {spread_row}")
+                        # print(f"  spread_row: {spread_row}")
                         if col < len(spread_row):
                             spread_cell = spread_row[col]
                             try:
@@ -163,7 +163,7 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
                             home_points_val = float(home_points)
                             away_points_val = float(away_points)
                             margin = home_points_val - away_points_val
-                            print(f"    margin={margin}, spread_val={spread_val}")
+                            # print(f"    margin={margin}, spread_val={spread_val}")
                             if spread_val < 0:
                                 covered = home_team if margin > abs(spread_val) else away_team
                             elif spread_val > 0:
@@ -178,11 +178,11 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
                 else:
                     result_str = ''
                     covered = ''
-                print(f"  covered: {covered}")
+                # print(f"  covered: {covered}")
                 results_row.append(result_str)
                 covered_row.append(covered)
-            print(f"results_row: {results_row}")
-            print(f"covered_row: {covered_row}")
+            # print(f"results_row: {results_row}")
+            # print(f"covered_row: {covered_row}")
             start_col = 2
             end_col = start_col + num_games - 1
             start_letter = col_letter(start_col)
@@ -442,7 +442,7 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
                 valueInputOption="USER_ENTERED",
                 body={"values": [row]}
             ).execute()
-            
+
     except HttpError as err:
         print(f"An error occurred: {err}")
 
