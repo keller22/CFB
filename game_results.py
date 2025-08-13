@@ -442,52 +442,7 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
                 valueInputOption="USER_ENTERED",
                 body={"values": [row]}
             ).execute()
-        # Convert summary table to a Google Sheets table using addTable (per API guide)
-        # num_summary_cols = len(summary_header)
-        # print(sheet_id, summary_start_row, num_summary_cols)
-        # add_table_request = [
-        #     {
-        #         "addTable": {
-        #             "table": {
-        #                 "name": f"Summary Table {week_title}",
-        #                 "range": {
-        #                     "sheetId": sheet_id,
-        #                     "startRowIndex": 50,
-        #                     "endRowIndex": 50 + len(player_names) + 1,
-        #                     "startColumnIndex": 0,
-        #                     "endColumnIndex": num_summary_cols
-        #                 },
-        #                 "columnProperties": [
-        #                     {
-        #                         "columnIndex": 0,
-        #                         "columnName": "Player",
-        #                         "columnType": "TEXT"
-        #                     },
-        #                     {
-        #                         "columnIndex": 1,
-        #                         "columnName": "Subtotal 1",
-        #                         "columnType": "TEXT"
-        #                     },
-        #                     {
-        #                         "columnIndex": 2,
-        #                         "columnName": "Subtotal 2",
-        #                         "columnType": "TEXT"
-        #                     },
-        #                     {
-        #                         "columnIndex": 3,
-        #                         "columnName": "Total",
-        #                         "columnType": "TEXT"
-        #                     } 
-        #                 ]
-        #             }
-        #         }
-        #     }
-        # ]
-        # time.sleep(10)  # Wait 10 seconds before executing the addTable API call
-        # build("sheets", "v4", credentials=creds).spreadsheets().batchUpdate(
-        #     spreadsheetId=SHEET_ID,
-        #     body={"requests": add_table_request}
-        # ).execute()
+            
     except HttpError as err:
         print(f"An error occurred: {err}")
 
