@@ -2,6 +2,7 @@ import os
 import json
 from datetime import datetime
 import requests
+import time
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -74,10 +75,12 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
         # Get the correct sheet for this week
         week_title = f"Week {week}"
         spreadsheet = service.spreadsheets().get(spreadsheetId=SHEET_ID).execute()
+        #time.sleep(1)
         sheet_id = None
         for s in spreadsheet.get('sheets', []):
             if s.get('properties', {}).get('title') == week_title:
                 sheet_id = s['properties']['sheetId']
+                print(sheet_id)
                 break
         if sheet_id is None:
             print(f"Sheet for {week_title} does not exist. Please create it first using main.py.")
@@ -99,57 +102,68 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
             return
 
         # For each section, update the results row to match the columns
+        # --- BATCHED VALUE UPDATES AND FORMATTING ---
+        value_updates = []
+        batch_requests = []
+        max_player_rows = 15
+        def col_letter(n):
+            result = ''
+            while n > 0:
+                n, rem = divmod(n-1, 26)
+                result = chr(65 + rem) + result
+            return result
         for result_row_idx in result_row_idxs:
-            # ...existing code...
+            print(f"\n--- Section starting at result_row_idx={result_row_idx} ---")
             label_row = sheet_data[result_row_idx-6] if result_row_idx >= 6 else sheet_data[0]
             num_games = len(label_row) - 1
+            print(f"label_row: {label_row}")
+            print(f"num_games: {num_games}")
             away_row = sheet_data[result_row_idx-5] if result_row_idx >= 5 else ['']
             home_row = sheet_data[result_row_idx-4] if result_row_idx >= 4 else ['']
+            print(f"away_row: {away_row}")
+            print(f"home_row: {home_row}")
             results_row = []
             covered_row = []
-            # Track which columns have results
             columns_with_results = []
             for col in range(1, num_games+1):
                 away = away_row[col] if col < len(away_row) else ''
                 home = home_row[col] if col < len(home_row) else ''
+                print(f"col={col}, away={away}, home={home}")
                 match = None
-                for g in games:
-                    if g.get('homeTeam') == home and g.get('awayTeam') == away:
-                        match = g
+                for res in results.values():
+                    # print(res)
+                    if res['homeTeam'] == home and res['awayTeam'] == away:
+                        match = res
                         break
-                if match and match.get('id') in results:
+                if not match:
+                    print(f"  No match found for home='{home}' away='{away}'")
+                if match:
                     columns_with_results.append(col)
-                    res = results[match.get('id')]
                     nbsp = '\u00A0'
-                    result_str = f"{res['homeTeam']}{nbsp}{res['homePoints']}\n{res['awayTeam']}{nbsp}{res['awayPoints']}"
-                    # Find the spread row for this section only
-                    # The spread row is always directly above the results row for the section
+                    result_str = f"{match['homeTeam']}{nbsp}{match['homePoints']}\n{match['awayTeam']}{nbsp}{match['awayPoints']}"
+                    print(f"  result_str: {result_str}")
                     spread_row_idx = result_row_idx - 1
                     spread_val = None
                     spread_cell = None
                     if 0 <= spread_row_idx < len(sheet_data):
                         spread_row = sheet_data[spread_row_idx]
+                        print(f"  spread_row: {spread_row}")
                         if col < len(spread_row):
                             spread_cell = spread_row[col]
                             try:
                                 spread_val = float(spread_cell)
                             except Exception:
-                                print(f"Warning: Could not parse spread value '{spread_cell}' for col {col} (game {home} vs {away})")
                                 spread_val = None
-                        else:
-                            print(f"Warning: Spread row too short for col {col} (game {home} vs {away})")
-                    else:
-                        print(f"Warning: Could not find Spread row for col {col} (game {home} vs {away})")
-                    home_points = res['homePoints']
-                    away_points = res['awayPoints']
-                    home_team = res['homeTeam']
-                    away_team = res['awayTeam']
+                    home_points = match['homePoints']
+                    away_points = match['awayPoints']
+                    home_team = match['homeTeam']
+                    away_team = match['awayTeam']
                     if spread_val is not None and home_points != '' and away_points != '':
                         try:
                             home_points_val = float(home_points)
                             away_points_val = float(away_points)
                             margin = home_points_val - away_points_val
-                            # print(f"Calculating coverage for {home_team} vs {away_team}: home {home_points_val}, away {away_points_val}, spread {spread_val}")
+                            print(f"    margin={margin}, spread_val={spread_val}")
                             if spread_val < 0:
                                 covered = home_team if margin > abs(spread_val) else away_team
                             elif spread_val > 0:
@@ -157,112 +171,78 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
                             else:
                                 covered = home_team if margin > 0 else away_team if margin < 0 else ''
                         except Exception:
-                            print(f"Warning: Could not compute coverage for {home_team} vs {away_team}")
+                            print(f"    Exception in coverage calc for {home_team} vs {away_team}")
                             covered = ''
                     else:
                         covered = ''
                 else:
                     result_str = ''
                     covered = ''
+                print(f"  covered: {covered}")
                 results_row.append(result_str)
                 covered_row.append(covered)
-            # Update the results row (columns 2 onward)
+            print(f"results_row: {results_row}")
+            print(f"covered_row: {covered_row}")
             start_col = 2
             end_col = start_col + num_games - 1
-            def col_letter(n):
-                result = ''
-                while n > 0:
-                    n, rem = divmod(n-1, 26)
-                    result = chr(65 + rem) + result
-                return result
             start_letter = col_letter(start_col)
             end_letter = col_letter(end_col)
-            range_str = f"'{week_title}'!{start_letter}{result_row_idx+1}:{end_letter}{result_row_idx+1}"
-            sheet.values().update(
-                spreadsheetId=SHEET_ID,
-                range=range_str,
-                valueInputOption="RAW",
-                body={"values": [results_row]}
-            ).execute()
-            covered_range_str = f"'{week_title}'!{start_letter}{result_row_idx+2}:{end_letter}{result_row_idx+2}"
-            sheet.values().update(
-                spreadsheetId=SHEET_ID,
-                range=covered_range_str,
-                valueInputOption="RAW",
-                body={"values": [covered_row]}
-            ).execute()
-            # Set wrap strategy for results cells and auto-resize columns
-            start_idx = start_col - 1
-            end_idx = start_idx + num_games
-            batch_requests = [
-                {
-                    "repeatCell": {
-                        "range": {
-                            "sheetId": sheet_id,
-                            "startRowIndex": result_row_idx,
-                            "endRowIndex": result_row_idx+1,
-                            "startColumnIndex": start_idx,
-                            "endColumnIndex": end_idx
-                        },
-                        "cell": {
-                            "userEnteredFormat": {
-                                "wrapStrategy": "WRAP"
-                            }
-                        },
-                        "fields": "userEnteredFormat.wrapStrategy"
-                    }
-                },
-                {
-                    "autoResizeDimensions": {
-                        "dimensions": {
-                            "sheetId": sheet_id,
-                            "dimension": "COLUMNS",
-                            "startIndex": start_idx,
-                            "endIndex": end_idx
-                        }
-                    }
-                },
-                {
-                    "updateDimensionProperties": {
-                        "range": {
-                            "sheetId": sheet_id,
-                            "dimension": "COLUMNS",
-                            "startIndex": start_idx,
-                            "endIndex": end_idx
-                        },
-                        "properties": {"pixelSize": 140},
-                        "fields": "pixelSize"
-                    }
-                }
-            ]
-            # Color player picks: all rows after the covered row up to the next header or blank row
-            max_player_rows = 15
+            # Batch results and covered row updates
+            value_updates.append({
+                "range": f"'{week_title}'!{start_letter}{result_row_idx+1}:{end_letter}{result_row_idx+1}",
+                "values": [results_row]
+            })
+            value_updates.append({
+                "range": f"'{week_title}'!{start_letter}{result_row_idx+2}:{end_letter}{result_row_idx+2}",
+                "values": [covered_row]
+            })
+            # Subtotal header
             covered_row_idx = result_row_idx + 1
             first_player_row = covered_row_idx + 1
-            # Color player picks: all rows after the covered row up to max_player_rows
+            subtotal_col = end_col  # Fix: subtotal column should be immediately after last game column
+            header_row_idx = first_player_row - 1
+            if header_row_idx < len(sheet_data):
+                header_row = sheet_data[header_row_idx]
+                if len(header_row) <= subtotal_col:
+                    header_row += [''] * (subtotal_col - len(header_row) + 1)
+                value_updates.append({
+                    "range": f"'{week_title}'!{col_letter(subtotal_col+1)}{header_row_idx+1}",
+                    "values": [["Subtotal"]]
+                })
+            # Subtotal formulas and coloring
+            start_idx = start_col - 1
+            end_idx = start_idx + num_games
             for player_row_idx in range(first_player_row, first_player_row + max_player_rows):
                 if player_row_idx >= len(sheet_data):
                     break
                 player_row = sheet_data[player_row_idx]
-                # Only skip if header row, do not break
                 if not player_row or player_row[0].strip().lower() in ['date', 'away', 'home', 'line', 'time', 'result', 'spread', 'covered']:
                     continue
-                pick_formats = []
+                # Subtotal formula
+                start_game_col_letter = col_letter(start_col)
+                end_game_col_letter = col_letter(end_col)
+                subtotal_cell = f"{col_letter(subtotal_col+1)}{player_row_idx+1}"
+                picks_range = f"{start_game_col_letter}{player_row_idx+1}:{end_game_col_letter}{player_row_idx+1}"
+                covered_range = f"{start_game_col_letter}{covered_row_idx+1}:{end_game_col_letter}{covered_row_idx+1}"
+                formula = f"=SUMPRODUCT(({picks_range}<>\"\")*({picks_range}={covered_range}))"
+                value_updates.append({
+                    "range": f"'{week_title}'!{subtotal_cell}",
+                    "values": [[formula]]
+                })
+                # Color picks
                 for col in range(start_idx, end_idx):
-                    # Only color if this column has results
-                    sheet_col_index = col - start_idx + 1  # columns_with_results uses 1-based index
+                    sheet_col_index = col - start_idx + 1
                     if sheet_col_index not in columns_with_results:
                         continue
                     pick = player_row[col] if col < len(player_row) else ''
                     covered = covered_row[col - start_idx] if (col - start_idx) < len(covered_row) else ''
-                    # Always color the cell: red if empty, green if correct, red if incorrect
                     if pick.strip() == '':
-                        color = {"red": 1, "green": 0.5, "blue": 0.5}  # light red for empty
+                        color = {"red": 1, "green": 0.5, "blue": 0.5}
                     elif pick.strip().lower() == covered.strip().lower():
-                        color = {"red": 0.7, "green": 1, "blue": 0.7}  # green for correct
+                        color = {"red": 0.7, "green": 1, "blue": 0.7}
                     else:
-                        color = {"red": 1, "green": 0.7, "blue": 0.7}  # red for incorrect
-                    pick_formats.append({
+                        color = {"red": 1, "green": 0.7, "blue": 0.7}
+                    batch_requests.append({
                         "repeatCell": {
                             "range": {
                                 "sheetId": sheet_id,
@@ -279,9 +259,56 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
                             "fields": "userEnteredFormat.backgroundColor"
                         }
                     })
-                if pick_formats:
-                    batch_requests.extend(pick_formats)
-            build("sheets", "v4", credentials=creds).spreadsheets().batchUpdate(
+            # Results cell formatting and column resizing
+            batch_requests.append({
+                "repeatCell": {
+                    "range": {
+                        "sheetId": sheet_id,
+                        "startRowIndex": result_row_idx,
+                        "endRowIndex": result_row_idx+1,
+                        "startColumnIndex": start_idx,
+                        "endColumnIndex": end_idx
+                    },
+                    "cell": {
+                        "userEnteredFormat": {
+                            "wrapStrategy": "WRAP"
+                        }
+                    },
+                    "fields": "userEnteredFormat.wrapStrategy"
+                }
+            })
+            batch_requests.append({
+                "autoResizeDimensions": {
+                    "dimensions": {
+                        "sheetId": sheet_id,
+                        "dimension": "COLUMNS",
+                        "startIndex": start_idx,
+                        "endIndex": end_idx
+                    }
+                }
+            })
+            batch_requests.append({
+                "updateDimensionProperties": {
+                    "range": {
+                        "sheetId": sheet_id,
+                        "dimension": "COLUMNS",
+                        "startIndex": start_idx,
+                        "endIndex": end_idx
+                    },
+                    "properties": {"pixelSize": 140},
+                    "fields": "pixelSize"
+                }
+            })
+        # --- END BATCHED SECTION ---
+        # Send all value updates in one batch
+        if value_updates:
+            sheet.values().batchUpdate(
+                spreadsheetId=SHEET_ID,
+                body={"valueInputOption": "USER_ENTERED", "data": value_updates}
+            ).execute()
+        # Send all formatting/coloring in one batch
+        if batch_requests:
+            sheet.batchUpdate(
                 spreadsheetId=SHEET_ID,
                 body={"requests": batch_requests}
             ).execute()
@@ -346,7 +373,121 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
                         spreadsheetId=SHEET_ID,
                         body={"requests": color_requests}
                     ).execute()
+                    #time.sleep(4)  # Avoid rate limits
         print(f"Updated results for week {week} in spreadsheet.")
+        # After all sections, add or update the summary table below all games
+        # Find the last row used in the sheet
+        last_row = len(sheet_data)
+        # Collect player names and their subtotal cell references for each section
+        player_names = []
+        section_subtotals = []
+        for result_row_idx in result_row_idxs:
+            covered_row_idx = result_row_idx + 1
+            first_player_row = covered_row_idx + 1
+            subtotal_col = end_col + 1  # Next column after last game (end_col is already correct)
+            # Get player names and subtotal cell refs for this section
+            section_players = []
+            section_cells = []
+            for player_row_idx in range(first_player_row, first_player_row + max_player_rows):
+                if player_row_idx >= len(sheet_data):
+                    break
+                player_row = sheet_data[player_row_idx]
+                if not player_row or player_row[0].strip().lower() in ['date', 'away', 'home', 'line', 'time', 'result', 'spread', 'covered']:
+                    continue
+                player_name = player_row[0]
+                section_players.append(player_name)
+                subtotal_cell = f"{col_letter(subtotal_col)}{player_row_idx+1}"
+                cell_ref = f"'{week_title}'!{subtotal_cell}"
+                section_cells.append(cell_ref)
+            section_subtotals.append(section_cells)
+            if not player_names:
+                player_names = section_players
+        # Find existing summary table (by header row)
+        summary_header = ['Player'] + [f'Section {i+1}' for i in range(len(section_subtotals))] + ['Total']
+        # Search for summary header row in sheet_data
+        summary_start_row = None
+        for i, row in enumerate(sheet_data):
+            if row[:len(summary_header)] == summary_header:
+                summary_start_row = i + 1  # 1-based for Sheets API
+                break
+        if summary_start_row is None:
+            # Not found, so place after last row + 2
+            summary_start_row = len(sheet_data) + 2
+            # Write header
+            sheet.values().update(
+                spreadsheetId=SHEET_ID,
+                range=f"'{week_title}'!A{summary_start_row}",
+                valueInputOption="RAW",
+                body={"values": [summary_header]}
+            ).execute()
+        # Write/update summary table rows
+        for idx, player_name in enumerate(player_names):
+            row = [player_name]
+            total_formula_parts = []
+            for section_idx, section_cells in enumerate(section_subtotals):
+                if idx < len(section_cells):
+                    cell_ref = section_cells[idx]
+                    row.append(f"={cell_ref}")
+                    total_formula_parts.append(f"{cell_ref}")
+                else:
+                    row.append('')
+            if total_formula_parts:
+                total_formula = f"=SUM({','.join(total_formula_parts)})"
+            else:
+                total_formula = ''
+            row.append(total_formula)
+            sheet.values().update(
+                spreadsheetId=SHEET_ID,
+                range=f"'{week_title}'!A{summary_start_row+idx+1}",
+                valueInputOption="USER_ENTERED",
+                body={"values": [row]}
+            ).execute()
+        # Convert summary table to a Google Sheets table using addTable (per API guide)
+        # num_summary_cols = len(summary_header)
+        # print(sheet_id, summary_start_row, num_summary_cols)
+        # add_table_request = [
+        #     {
+        #         "addTable": {
+        #             "table": {
+        #                 "name": f"Summary Table {week_title}",
+        #                 "range": {
+        #                     "sheetId": sheet_id,
+        #                     "startRowIndex": 50,
+        #                     "endRowIndex": 50 + len(player_names) + 1,
+        #                     "startColumnIndex": 0,
+        #                     "endColumnIndex": num_summary_cols
+        #                 },
+        #                 "columnProperties": [
+        #                     {
+        #                         "columnIndex": 0,
+        #                         "columnName": "Player",
+        #                         "columnType": "TEXT"
+        #                     },
+        #                     {
+        #                         "columnIndex": 1,
+        #                         "columnName": "Subtotal 1",
+        #                         "columnType": "TEXT"
+        #                     },
+        #                     {
+        #                         "columnIndex": 2,
+        #                         "columnName": "Subtotal 2",
+        #                         "columnType": "TEXT"
+        #                     },
+        #                     {
+        #                         "columnIndex": 3,
+        #                         "columnName": "Total",
+        #                         "columnType": "TEXT"
+        #                     } 
+        #                 ]
+        #             }
+        #         }
+        #     }
+        # ]
+        # time.sleep(10)  # Wait 10 seconds before executing the addTable API call
+        # build("sheets", "v4", credentials=creds).spreadsheets().batchUpdate(
+        #     spreadsheetId=SHEET_ID,
+        #     body={"requests": add_table_request}
+        # ).execute()
     except HttpError as err:
         print(f"An error occurred: {err}")
 
