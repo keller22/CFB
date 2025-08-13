@@ -187,6 +187,32 @@ def main():
         week = args.week
         year = args.year if args.year is not None else YEAR
 
+        # Check if sheet for this week exists, create if not
+        spreadsheet = service.spreadsheets().get(spreadsheetId=SHEET_ID).execute()
+        week_title = f"Week {week}"
+        sheet_id = None
+        for s in spreadsheet.get('sheets', []):
+            if s.get('properties', {}).get('title') == week_title:
+                sheet_id = s['properties']['sheetId']
+                break
+        if sheet_id is None:
+            # Create new sheet for this week
+            add_sheet_req = {
+                "addSheet": {
+                    "properties": {
+                        "title": week_title
+                    }
+                }
+            }
+            res = service.spreadsheets().batchUpdate(
+                spreadsheetId=SHEET_ID,
+                body={"requests": [add_sheet_req]}
+            ).execute()
+            sheet_id = res['replies'][0]['addSheet']['properties']['sheetId']
+            print(f"Created new sheet: {week_title}")
+        else:
+            print(f"Editing existing sheet: {week_title}")
+
         # Fetch games
         games = get_cfb_games(week, season=year)
         if not games:
@@ -265,9 +291,11 @@ def main():
             sheet_data.append([''] * len(transposed_top[0]))
             sheet_data.extend(transposed_bottom)
 
+        # Write to the correct sheet (by title)
+        range_str = f"'{week_title}'!A1"
         sheet.values().update(
             spreadsheetId=SHEET_ID,
-            range="A1",
+            range=range_str,
             valueInputOption="RAW",
             body={"values": sheet_data}
         ).execute()
@@ -275,13 +303,13 @@ def main():
         # Add borders and formatting
         num_rows = len(sheet_data)
         num_cols = len(sheet_data[0]) if sheet_data else 0
-        requests = []
+        batch_requests = []
         # Hide the Spread row in each section
         # Spread row is always row index 5 in each section (0-based)
-        requests.append({
+        batch_requests.append({
             "updateDimensionProperties": {
                 "range": {
-                    "sheetId": 0,
+                    "sheetId": sheet_id,
                     "dimension": "ROWS",
                     "startIndex": 5,
                     "endIndex": 6
@@ -293,10 +321,10 @@ def main():
         # If there's a second section, hide its Spread row too
         if transposed_bottom:
             second_section_offset = len(transposed_top) + 1
-            requests.append({
+            batch_requests.append({
                 "updateDimensionProperties": {
                     "range": {
-                        "sheetId": 0,
+                        "sheetId": sheet_id,
                         "dimension": "ROWS",
                         "startIndex": second_section_offset + 5,
                         "endIndex": second_section_offset + 6
@@ -306,10 +334,10 @@ def main():
                 }
             })
         # Add outer border to the whole range
-        requests.append({
+        batch_requests.append({
             "updateBorders": {
                 "range": {
-                    "sheetId": 0,
+                    "sheetId": sheet_id,
                     "startRowIndex": 0,
                     "endRowIndex": num_rows,
                     "startColumnIndex": 0,
@@ -324,10 +352,10 @@ def main():
             }
         })
         # Add a thick border under the 'Covered' row (row index 7) for the first section
-        requests.append({
+        batch_requests.append({
             "updateBorders": {
                 "range": {
-                    "sheetId": 0,
+                    "sheetId": sheet_id,
                     "startRowIndex": 7,
                     "endRowIndex": 8,
                     "startColumnIndex": 0,
@@ -341,10 +369,10 @@ def main():
             # The second section starts after a blank row, so offset is len(transposed_top) + 1
             second_section_offset = len(transposed_top) + 1
             # Border above the second section (above 'Date' row)
-            requests.append({
+            batch_requests.append({
                 "updateBorders": {
                     "range": {
-                        "sheetId": 0,
+                        "sheetId": sheet_id,
                         "startRowIndex": second_section_offset,
                         "endRowIndex": second_section_offset + 1,
                         "startColumnIndex": 0,
@@ -354,10 +382,10 @@ def main():
                 }
             })
             # Border under the 'Covered' row in the second section
-            requests.append({
+            batch_requests.append({
                 "updateBorders": {
                     "range": {
-                        "sheetId": 0,
+                        "sheetId": sheet_id,
                         "startRowIndex": second_section_offset + 7,
                         "endRowIndex": second_section_offset + 8,
                         "startColumnIndex": 0,
@@ -367,10 +395,10 @@ def main():
                 }
             })
             # Apply header column formatting to second section
-            requests.append({
+            batch_requests.append({
                 "repeatCell": {
                     "range": {
-                        "sheetId": 0,
+                        "sheetId": sheet_id,
                         "startRowIndex": second_section_offset,
                         "endRowIndex": second_section_offset + len(transposed_bottom),
                         "startColumnIndex": 0,
@@ -386,10 +414,10 @@ def main():
                 }
             })
             # Apply top row (game labels) formatting to second section
-            requests.append({
+            batch_requests.append({
                 "repeatCell": {
                     "range": {
-                        "sheetId": 0,
+                        "sheetId": sheet_id,
                         "startRowIndex": second_section_offset,
                         "endRowIndex": second_section_offset + 1,
                         "startColumnIndex": 1,
@@ -405,10 +433,10 @@ def main():
                 }
             })
         # Bold and background for header column (first col)
-        requests.append({
+        batch_requests.append({
             "repeatCell": {
                 "range": {
-                    "sheetId": 0,
+                    "sheetId": sheet_id,
                     "startRowIndex": 0,
                     "endRowIndex": num_rows,
                     "startColumnIndex": 0,
@@ -440,10 +468,10 @@ def main():
         def color_date_row_by_weekday(row_offset, transposed_section, num_game_cols, weekday_list):
             for col in range(1, num_game_cols + 1):
                 color = weekday_colors[weekday_list[col-1]] if col-1 < len(weekday_list) and weekday_list[col-1] is not None else weekday_colors[0]
-                requests.append({
+                batch_requests.append({
                     "repeatCell": {
                         "range": {
-                            "sheetId": 0,
+                            "sheetId": sheet_id,
                             "startRowIndex": row_offset,
                             "endRowIndex": row_offset + 1,
                             "startColumnIndex": col,
@@ -466,10 +494,10 @@ def main():
             offset = len(transposed_top) + 1
             color_date_row_by_weekday(offset, transposed_bottom, len(columns_bottom), date_weekdays[len(columns_top):len(columns_top)+len(columns_bottom)])
         # Center align all cells
-        requests.append({
+        batch_requests.append({
             "repeatCell": {
                 "range": {
-                    "sheetId": 0,
+                    "sheetId": sheet_id,
                     "startRowIndex": 0,
                     "endRowIndex": num_rows,
                     "startColumnIndex": 0,
@@ -485,20 +513,72 @@ def main():
             }
         })
         # Auto resize columns
-        requests.append({
+        batch_requests.append({
             "autoResizeDimensions": {
                 "dimensions": {
-                    "sheetId": 0,
+                    "sheetId": sheet_id,
                     "dimension": "COLUMNS",
                     "startIndex": 0,
                     "endIndex": num_cols
                 }
             }
         })
+        # Set minimum column width (increase all columns)
+        batch_requests.append({
+            "updateDimensionProperties": {
+                "range": {
+                    "sheetId": sheet_id,
+                    "dimension": "COLUMNS",
+                    "startIndex": 0,
+                    "endIndex": num_cols
+                },
+                "properties": {"pixelSize": 140},
+                "fields": "pixelSize"
+            }
+        })
+        # Add data validation dropdowns for picks (all player rows, all game columns)
+        def add_team_dropdowns(row_offset, columns_section):
+            # Picks start at row index 8 (after Date, Away, Home, Line, Time, Spread, Result, Covered)
+            for person_idx in range(MAX_PEOPLE):
+                row_idx = row_offset + 8 + person_idx
+                for col_idx, col in enumerate(columns_section, start=1):
+                    home_team = col[2]  # Home row
+                    away_team = col[1]  # Away row
+                    # If either team is missing, skip
+                    if not home_team or not away_team:
+                        continue
+                    batch_requests.append({
+                        "setDataValidation": {
+                            "range": {
+                                "sheetId": sheet_id,
+                                "startRowIndex": row_idx,
+                                "endRowIndex": row_idx+1,
+                                "startColumnIndex": col_idx,
+                                "endColumnIndex": col_idx+1
+                            },
+                            "rule": {
+                                "condition": {
+                                    "type": "ONE_OF_LIST",
+                                    "values": [
+                                        {"userEnteredValue": ""},
+                                        {"userEnteredValue": home_team},
+                                        {"userEnteredValue": away_team}
+                                    ]
+                                },
+                                "showCustomUi": True
+                            }
+                        }
+                    })
+        # Top section
+        add_team_dropdowns(0, columns_top)
+        # Bottom section
+        if transposed_bottom:
+            offset = len(transposed_top) + 1
+            add_team_dropdowns(offset, columns_bottom)
         # Send batchUpdate
         service.spreadsheets().batchUpdate(
             spreadsheetId=SHEET_ID,
-            body={"requests": requests}
+            body={"requests": batch_requests}
         ).execute()
     except HttpError as err:
         print(f"An error occurred: {err}")
