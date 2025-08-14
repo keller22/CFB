@@ -8,12 +8,14 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
+# Import yaml for config
+import yaml
 import argparse
 # CONFIGURATION
 SHEET_ID = ''  # Replace with your Google Sheet ID
 WEEK = 1  # Default week number
 YEAR = None  # Default year (None means use current year)
-MAX_PEOPLE = 15
+
 MAX_GAMES = 32
 
 
@@ -187,6 +189,14 @@ def main():
         week = args.week
         year = args.year if args.year is not None else YEAR
 
+        # Load player names from config.yml
+        config_path = os.path.join(os.path.dirname(__file__), "config", "config.yml")
+        with open(config_path, "r") as f:
+            config = yaml.safe_load(f)
+        player_names = config.get("player_names", [])
+        global MAX_PEOPLE
+        MAX_PEOPLE = len(player_names)
+
         # Check if sheet for this week exists, create if not
         spreadsheet = service.spreadsheets().get(spreadsheetId=SHEET_ID).execute()
         week_title = f"Week {week}"
@@ -265,10 +275,6 @@ def main():
         columns_bottom = columns[half:]
 
         # Labels and player names
-        player_names = [
-            "Alice", "Bob", "Charlie", "Dana", "Eli", "Fay", "Gus", "Hana", "Ivan", "Jill",
-            "Kurt", "Lila", "Mona", "Nate", "Omar"
-        ]
         labels = ["Date", "Away", "Home", "Line", "Time", "Spread", "Result", "Covered"] + player_names[:MAX_PEOPLE]
 
         # Transpose for top and bottom

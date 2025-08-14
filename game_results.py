@@ -8,6 +8,7 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
+import yaml
 
 # CONFIGURATION
 SHEET_ID = ''  # Replace with your Google Sheet ID
@@ -15,7 +16,6 @@ SCOPES = [
     'https://www.googleapis.com/auth/spreadsheets'
 ]
 CREDENTIALS_FILE = 'credentials.json'  # Place your credentials.json in the project root
-
 def get_credentials():
     creds = None
     if os.path.exists("token.json"):
@@ -48,6 +48,13 @@ def get_game_results(games):
             }
     return results
 def update_results_in_sheet(week, year=None, classification="fbs"):
+    # Load player names from config.yml and set MAX_PEOPLE
+    config_path = os.path.join(os.path.dirname(__file__), "config", "config.yml")
+    with open(config_path, "r") as f:
+        config = yaml.safe_load(f)
+    player_names = config.get("player_names", [])
+    global MAX_PEOPLE
+    MAX_PEOPLE = len(player_names)
     creds = get_credentials()
     try:
         service = build("sheets", "v4", credentials=creds)
@@ -105,7 +112,7 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
         # --- BATCHED VALUE UPDATES AND FORMATTING ---
         value_updates = []
         batch_requests = []
-        max_player_rows = 15
+        max_player_rows = MAX_PEOPLE
         def col_letter(n):
             result = ''
             while n > 0:
@@ -135,8 +142,6 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
                     if res['homeTeam'] == home and res['awayTeam'] == away:
                         match = res
                         break
-                if not match:
-                    # print(f"  No match found for home='{home}' away='{away}'")
                 if match:
                     columns_with_results.append(col)
                     nbsp = '\u00A0'
@@ -212,12 +217,21 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
             # Subtotal formulas and coloring
             start_idx = start_col - 1
             end_idx = start_idx + num_games
+            # Only color and subtotal for actual player rows (not empty, not header, and not below the last player)
+            # Find all valid player rows for this section
+            valid_player_rows = []
             for player_row_idx in range(first_player_row, first_player_row + max_player_rows):
                 if player_row_idx >= len(sheet_data):
                     break
                 player_row = sheet_data[player_row_idx]
                 if not player_row or player_row[0].strip().lower() in ['date', 'away', 'home', 'line', 'time', 'result', 'spread', 'covered']:
                     continue
+                # Only include rows with a non-empty player name
+                if player_row[0].strip() == '':
+                    continue
+                valid_player_rows.append(player_row_idx)
+            for player_row_idx in valid_player_rows:
+                player_row = sheet_data[player_row_idx]
                 # Subtotal formula
                 start_game_col_letter = col_letter(start_col)
                 end_game_col_letter = col_letter(end_col)
@@ -444,11 +458,17 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
             body={"requests": [header_format_request]}
         ).execute()
         # Write/update summary table rows
+        # Only format and write rows for valid players (non-empty name, not header)
+        valid_summary_rows = []
         for idx, player_name in enumerate(player_names):
+            if not player_name or player_name.strip().lower() in ['date', 'away', 'home', 'line', 'time', 'result', 'spread', 'covered']:
+                continue
+            valid_summary_rows.append((idx, player_name))
+        for row_idx, player_name in valid_summary_rows:
             total_formula_parts = []
             for section_cells in section_subtotals:
-                if idx < len(section_cells):
-                    cell_ref = section_cells[idx]
+                if row_idx < len(section_cells):
+                    cell_ref = section_cells[row_idx]
                     total_formula_parts.append(f"{cell_ref}")
             if total_formula_parts:
                 total_formula = f"=SUM({','.join(total_formula_parts)})"
@@ -457,7 +477,7 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
             row = [player_name, total_formula]
             sheet.values().update(
                 spreadsheetId=SHEET_ID,
-                range=f"'{week_title}'!A{summary_start_row+idx+1}",
+                range=f"'{week_title}'!A{summary_start_row+row_idx+1}",
                 valueInputOption="USER_ENTERED",
                 body={"values": [row]}
             ).execute()
@@ -466,14 +486,14 @@ def update_results_in_sheet(week, year=None, classification="fbs"):
                 "repeatCell": {
                     "range": {
                         "sheetId": sheet_id,
-                        "startRowIndex": summary_start_row+idx,
-                        "endRowIndex": summary_start_row+idx+1,
+                        "startRowIndex": summary_start_row+row_idx,
+                        "endRowIndex": summary_start_row+row_idx+1,
                         "startColumnIndex": 0,
                         "endColumnIndex": 2
                     },
                     "cell": {
                         "userEnteredFormat": {
-                            "backgroundColor": {"red": 1.0, "green": 1.0, "blue": 0.95} if idx%2==0 else {"red": 0.97, "green": 0.97, "blue": 0.9}
+                            "backgroundColor": {"red": 1.0, "green": 1.0, "blue": 0.95} if row_idx%2==0 else {"red": 0.97, "green": 0.97, "blue": 0.9}
                         }
                     },
                     "fields": "userEnteredFormat.backgroundColor"

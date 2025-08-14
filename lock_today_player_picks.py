@@ -1,3 +1,14 @@
+import os
+import json
+from datetime import datetime
+import pytz
+from google.auth.transport.requests import Request
+from google.oauth2.credentials import Credentials
+from google_auth_oauthlib.flow import InstalledAppFlow
+from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
+import yaml
+
 def unlock_player_picks(date_arg):
     creds = get_credentials()
     try:
@@ -35,15 +46,7 @@ def unlock_player_picks(date_arg):
             print(f"No protected ranges found for date {date_str}.")
     except HttpError as err:
         print(f"An error occurred: {err}")
-import os
-import json
-from datetime import datetime
-import pytz
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
-from googleapiclient.discovery import build
-from googleapiclient.errors import HttpError
+
 
 # CONFIGURATION
 SHEET_ID = ''  # Replace with your Google Sheet ID
@@ -52,7 +55,6 @@ SCOPES = [
 ]
 CREDENTIALS_FILE = 'credentials.json'  # Place your credentials.json in the project root
 OWNER_EMAIL = ''
-MAX_PEOPLE = 15
 
 # Helper to get credentials
 def get_credentials():
@@ -70,6 +72,12 @@ def get_credentials():
     return creds
 
 def lock_today_player_picks(date_arg, week):
+    # Load player names from config.yml and set MAX_PEOPLE
+    config_path = os.path.join(os.path.dirname(__file__), "config", "config.yml")
+    with open(config_path, "r") as f:
+        config = yaml.safe_load(f)
+    global MAX_PEOPLE
+    MAX_PEOPLE = len(config.get("player_names", []))
     creds = get_credentials()
     try:
         service = build("sheets", "v4", credentials=creds)
