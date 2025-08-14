@@ -15,7 +15,7 @@ import argparse
 SHEET_ID = ''  # Replace with your Google Sheet ID
 WEEK = 1  # Default week number
 YEAR = None  # Default year (None means use current year)
-
+MAX_PEOPLE = 10
 MAX_GAMES = 32
 
 
@@ -24,6 +24,11 @@ SCOPES = [
     'https://www.googleapis.com/auth/spreadsheets'
 ]
 CREDENTIALS_FILE = 'credentials.json'  # Place your credentials.json in the project root
+
+def load_config():
+    config_path = os.path.join(os.path.dirname(__file__), "config", "config.yml")
+    with open(config_path, "r") as f:
+        return yaml.safe_load(f)
 
 def get_cfb_games(week, season=None, classification="fbs"):
     if os.getenv("USE_TEST_DATA") == "1":
@@ -176,6 +181,11 @@ def get_credentials():
     return creds
 
 def main():
+    # Load config
+    config = load_config()
+    player_names = config.get("player_names", [])
+    MAX_PEOPLE = len(player_names)
+    SHEET_ID = config.get("sheet_id", "")
     creds = get_credentials()
     try:
         service = build("sheets", "v4", credentials=creds)
@@ -188,14 +198,7 @@ def main():
         args, _ = parser.parse_known_args()
         week = args.week
         year = args.year if args.year is not None else YEAR
-
-        # Load player names from config.yml
-        config_path = os.path.join(os.path.dirname(__file__), "config", "config.yml")
-        with open(config_path, "r") as f:
-            config = yaml.safe_load(f)
-        player_names = config.get("player_names", [])
-        global MAX_PEOPLE
-        MAX_PEOPLE = len(player_names)
+   
 
         # Check if sheet for this week exists, create if not
         spreadsheet = service.spreadsheets().get(spreadsheetId=SHEET_ID).execute()

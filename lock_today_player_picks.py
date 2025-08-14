@@ -50,11 +50,18 @@ def unlock_player_picks(date_arg):
 
 # CONFIGURATION
 SHEET_ID = ''  # Replace with your Google Sheet ID
+OWNER_EMAIL = ''  # Replace with the email of the owner who can edit protected ranges
+MAX_PEOPLE = 10  # Maximum number of people allowed to make picks
 SCOPES = [
     'https://www.googleapis.com/auth/spreadsheets'
 ]
 CREDENTIALS_FILE = 'credentials.json'  # Place your credentials.json in the project root
-OWNER_EMAIL = ''
+
+# Function to load config values from config/config.yml
+def load_config():
+    config_path = os.path.join(os.path.dirname(__file__), "config", "config.yml")
+    with open(config_path, "r") as f:
+        return yaml.safe_load(f)
 
 # Helper to get credentials
 def get_credentials():
@@ -72,12 +79,6 @@ def get_credentials():
     return creds
 
 def lock_today_player_picks(date_arg, week):
-    # Load player names from config.yml and set MAX_PEOPLE
-    config_path = os.path.join(os.path.dirname(__file__), "config", "config.yml")
-    with open(config_path, "r") as f:
-        config = yaml.safe_load(f)
-    global MAX_PEOPLE
-    MAX_PEOPLE = len(config.get("player_names", []))
     creds = get_credentials()
     try:
         service = build("sheets", "v4", credentials=creds)
@@ -167,6 +168,11 @@ if __name__ == "__main__":
     parser.add_argument('--week', type=int, required=True, help='Week number (e.g. 1)')
     parser.add_argument('--unlock', action='store_true', help='Unlock player pick cells for the given date')
     args = parser.parse_args()
+    config = load_config()
+    SHEET_ID = config.get("sheet_id", "")
+    OWNER_EMAIL = config.get("owner_email", "")
+    player_names = config.get("player_names", [])
+    MAX_PEOPLE = len(player_names)
     if args.unlock:
         unlock_player_picks(args.date)
     else:

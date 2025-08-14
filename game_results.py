@@ -12,10 +12,18 @@ import yaml
 
 # CONFIGURATION
 SHEET_ID = ''  # Replace with your Google Sheet ID
+MAX_PEOPLE = 10  # Default max number of players
 SCOPES = [
     'https://www.googleapis.com/auth/spreadsheets'
 ]
 CREDENTIALS_FILE = 'credentials.json'  # Place your credentials.json in the project root
+
+# Function to load config values from config/config.yml
+def load_config():
+    config_path = os.path.join(os.path.dirname(__file__), "config", "config.yml")
+    with open(config_path, "r") as f:
+        return yaml.safe_load(f)
+
 def get_credentials():
     creds = None
     if os.path.exists("token.json"):
@@ -48,12 +56,7 @@ def get_game_results(games):
             }
     return results
 def update_results_in_sheet(week, year=None, classification="fbs"):
-    # Load player names from config.yml and set MAX_PEOPLE
-    config_path = os.path.join(os.path.dirname(__file__), "config", "config.yml")
-    with open(config_path, "r") as f:
-        config = yaml.safe_load(f)
     player_names = config.get("player_names", [])
-    global MAX_PEOPLE
     MAX_PEOPLE = len(player_names)
     creds = get_credentials()
     try:
@@ -515,4 +518,6 @@ if __name__ == "__main__":
     parser.add_argument('--week', type=int, default=1, help='Week number')
     parser.add_argument('--year', type=int, default=None, help='year year')
     args = parser.parse_args()
+    config = load_config()
+    SHEET_ID = config.get("sheet_id", "")
     update_results_in_sheet(args.week, args.year)

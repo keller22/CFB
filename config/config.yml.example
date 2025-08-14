@@ -7,3 +7,5 @@ player_names:
   - Frank
   - Grace
   - Heidi
+sheet_id: "your_sheet_id_here"
+owner_email: "your_email_here"
